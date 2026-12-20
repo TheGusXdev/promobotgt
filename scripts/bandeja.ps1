@@ -48,6 +48,8 @@ if (-not $novo) {
   if (-not $Inicio) { Start-Process (Endereco-Painel) }
   exit 0
 }
+# Guarda como este arquivo estava ao abrir: se uma atualizacao mudar ele, a bandeja se reabre.
+$script:versaoBandeja = try { (Get-FileHash -LiteralPath $PSCommandPath).Hash } catch { '' }
 
 # ---------- Janelinhas ----------
 # Dono invisivel "sempre na frente": as janelinhas nao ficam escondidas atras de outras.
@@ -173,6 +175,21 @@ function Rodar-Atualizador($extra) {
   return @{ Codigo = $r.Codigo; Info = $info }
 }
 
+# A atualizacao trouxe uma bandeja nova? Fecha esta e abre a nova (com o bot junto).
+# Sem isso, o menu e as janelinhas continuariam os antigos ate reiniciar o PC.
+function Reabrir-SeMudou {
+  $agora = try { (Get-FileHash -LiteralPath $PSCommandPath).Hash } catch { '' }
+  if (-not $agora -or -not $script:versaoBandeja -or $agora -eq $script:versaoBandeja) { return $false }
+  Parar-Bot $false   # mantem o WhatsApp conectado
+  try { $script:relogio.Stop() } catch {}
+  try { $trava.ReleaseMutex(); $trava.Dispose() } catch {}
+  $script:icone.Visible = $false
+  $script:icone.Dispose()
+  Start-Process powershell.exe -WindowStyle Hidden -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $PSCommandPath + '"'), '-Inicio')
+  [System.Windows.Forms.Application]::Exit()
+  return $true
+}
+
 function Instalar-Atualizacao {
   $botRodando = $script:bot -and -not $script:bot.HasExited
   if ($botRodando) { Parar-Bot $false }   # mantem o WhatsApp conectado
@@ -181,6 +198,7 @@ function Instalar-Atualizacao {
   if ($r.Codigo -eq 10) {
     Instalar-Dependencias
     Avisar 'PromoBotGT atualizado! O painel aberto recarrega sozinho.'
+    if (Reabrir-SeMudou) { return }
   } else {
     $msg = if ($r.Info -and $r.Info.mensagem) { $r.Info.mensagem } else { 'Nao deu para atualizar agora.' }
     Perguntar ("Não deu para instalar a atualização.`n`n" + $msg) 'OK' 'Warning' | Out-Null
@@ -196,6 +214,7 @@ function Procurar-Atualizacao([bool]$naHora) {
   if ($r.Codigo -eq 10) {
     # ATUALIZACAO_AUTOMATICA=sempre: ja instalou sozinho.
     Instalar-Dependencias
+    if (Reabrir-SeMudou) { return }
     return
   }
   if ($r.Codigo -eq 11 -and $r.Info) {
@@ -295,7 +314,7 @@ $script:relogio.add_Tick({
     $codigo = $script:bot.ExitCode
     $script:bot = $null
     if ($script:parando) { return }               # parado por nos (atualizacao/encerrar)
-    if ($codigo -eq 3) { if (Faltam-Dependencias) { Instalar-Dependencias }; Iniciar-Bot $false; return }   # pediu para reabrir
+    if ($codigo -eq 3) { if (Faltam-Dependencias) { Instalar-Dependencias }; if (Reabrir-SeMudou) { return }; Iniciar-Bot $false; return }   # pediu para reabrir (ex.: atualizou pelo painel)
     if ($codigo -eq 0) { Fechar; return }          # encerrado pelo painel
     if ($codigo -eq 4) { Fechar; return }          # ja estava aberto em outra janela: so abriu o painel
     $script:relogio.Stop()
